@@ -180,6 +180,10 @@ html.locked #lock,#lock.show{display:flex}
     <textarea id="bkText" rows="4" placeholder="내보내기를 누르면 백업 텍스트가 여기에 나와요. 복원할 때는 백업 텍스트를 붙여넣고 불러오기를 누르세요."></textarea>
     <div class="br"><button id="bkOut">내보내기</button><button id="bkCopy">복사</button><button id="bkIn">불러오기</button></div>
     <div class="foot" id="bkMsg" style="margin-top:6px">백업 텍스트는 메모 앱이나 카톡 나에게 보내기에 보관해두세요.</div></div>
+  <div class="bk" style="margin-top:12px"><div class="bt">연도 마감 (새해 이월)</div>
+    <div class="foot" id="yHint" style="margin:0 0 8px"></div>
+    <div style="display:flex;gap:6px"><select id="ySel" style="flex:1"></select><button class="sm fill" id="yGo">마감하고 이월</button></div>
+    <div class="foot" id="yMsg" style="margin-top:6px">선택한 해까지의 내역을 지우고, 그 해 연말 잔액을 첫 잔액으로 옮겨요. 마감 전에 백업 보관함에 자동 저장돼요.</div></div>
   <button id="allDel" class="dng">전체 내역 일괄 삭제</button>
   <div class="foot">날짜·내역·금액 칸은 눌러서 바로 수정할 수 있어요. 데이터는 이 기기 브라우저에 저장됩니다.</div>
   </div>
@@ -228,13 +232,7 @@ html.locked #lock,#lock.show{display:flex}
 <script>
 (function(){
 var KEY="asset-ledger-v1", sign=1, uid=100, armedM=null, armedAll=false, tmr=null;
-var seed={start:0,items:[
-{id:1,date:"2026-12-21",amount:-540,memo:""},{id:2,date:"2026-12-21",amount:380,memo:""},{id:3,date:"2026-12-21",amount:30,memo:""},
-{id:4,date:"2027-01-10",amount:380,memo:"할부 50"},{id:5,date:"2027-01-15",amount:-40,memo:""},{id:6,date:"2027-01-20",amount:-50,memo:"카드값 청산"},
-{id:7,date:"2027-02-10",amount:380,memo:""},{id:8,date:"2027-02-15",amount:-40,memo:""},{id:9,date:"2027-02-20",amount:55,memo:""},{id:10,date:"2027-02-25",amount:19,memo:""},
-{id:11,date:"2027-03-10",amount:380,memo:""},{id:12,date:"2027-03-15",amount:-40,memo:""},{id:13,date:"2027-03-20",amount:11,memo:""},
-{id:14,date:"2027-04-10",amount:380,memo:""},{id:15,date:"2027-04-15",amount:-40,memo:""},{id:16,date:"2027-04-20",amount:10,memo:""}
-]};
+var seed={start:0,items:[]};
 var S;
 try{var r=localStorage.getItem(KEY);S=r?JSON.parse(r):null}catch(e){S=null}
 if(!S||!S.items){S=JSON.parse(JSON.stringify(seed))}
@@ -279,7 +277,7 @@ function render(){
   });
   if(!ms.length)h+='<tr><td colspan="5" style="padding:16px;text-align:center;color:var(--mute)">위에서 수입/지출을 추가해보세요</td></tr>';
   $("body").innerHTML=h;
-  summary(ms);chart(ms);showStart();renderUntil();
+  summary(ms);chart(ms);showStart();renderUntil();renderYear();
 }
 function summary(ms){
   if(!ms.length){$("lastV").textContent="-";$("diffV").textContent="-";return}
@@ -290,16 +288,17 @@ function summary(ms){
 }
 function chart(ms){
   var svg=$("chart");
-  if(!ms.length){svg.innerHTML="";return}
+  if(!ms.length){svg.innerHTML="";svg.setAttribute("viewBox","0 0 320 10");return}
   var W=320,top=18,bot=90,vals=ms.map(function(m){return m.bal}),
   mx=Math.max.apply(null,vals.concat(0)),mn=Math.min.apply(null,vals.concat(0)),rng=(mx-mn)||1,
   y0=top+(mx/rng)*(bot-top),n=ms.length,bw=Math.min(36,(W-20)/n*0.6),gap=(W-20)/n,s="";
+  var ly=(mn<0?bot+24:bot+13);svg.setAttribute("viewBox","0 0 320 "+(ly+6));
   s+='<line x1="8" x2="312" y1="'+y0+'" y2="'+y0+'" stroke="var(--line)"/>';
   ms.forEach(function(m,i){
     var x=10+gap*i+(gap-bw)/2,hh=Math.abs(m.bal)/rng*(bot-top),y=m.bal>=0?y0-hh:y0,col=m.bal>=0?(i===n-1?"var(--pri)":"var(--pri2)"):"var(--neg)";
     s+='<rect x="'+x+'" y="'+y+'" width="'+bw+'" height="'+Math.max(hh,1)+'" rx="2" fill="'+col+'"/>';
     s+='<text x="'+(x+bw/2)+'" y="'+(m.bal>=0?y-4:y+hh+11)+'" font-size="9" text-anchor="middle" fill="var(--ink)">'+fmt(m.bal)+'</text>';
-    s+='<text x="'+(x+bw/2)+'" y="106" font-size="9" text-anchor="middle" fill="var(--mute)">'+m.m+'월</text>';
+    s+='<text x="'+(x+bw/2)+'" y="'+ly+'" font-size="9" text-anchor="middle" fill="var(--mute)">'+m.m+'월</text>';
   });
   svg.innerHTML=s;
 }
@@ -487,6 +486,41 @@ function renderUntil(){
   $("uMsg").textContent=hid?"("+hid+"건 숨김)":"";
 }
 $("uSel").onchange=function(){S.until=+this.value;save();render();renderAcc()};
+var yArm=false,yT=null;
+function resetY(){yArm=false;clearTimeout(yT);var b=$("yGo");b.classList.remove("on");b.textContent="마감하고 이월"}
+function yearInfo(y){
+  var bal=S.start,n=0;
+  S.items.forEach(function(i){if(+(i.date||"").slice(0,4)<=y){bal+=i.amount;n++}});
+  return {bal:Math.round(bal*100)/100,n:n};
+}
+function renderYear(){
+  var ys={};S.items.forEach(function(i){var y=+(i.date||"").slice(0,4);if(y>1999)ys[y]=1});
+  var list=Object.keys(ys).map(Number).sort(function(a,b){return a-b}),cy=new Date().getFullYear(),cur=$("ySel").value;
+  $("ySel").innerHTML=list.length?list.map(function(y){return '<option value="'+y+'">'+y+'년 말까지 마감'+(y>=cy?' (진행 중)':'')+'</option>'}).join(""):'<option value="">마감할 내역이 없어요</option>';
+  var past=list.filter(function(y){return y<cy}),pick=cur&&ys[+cur]?cur:(past.length?String(past[past.length-1]):"");
+  if(pick)$("ySel").value=pick;
+  $("yHint").textContent=past.length?"지난 해("+past.join(", ")+") 데이터가 남아 있어요. 마감하면 연말 잔액만 첫 잔액으로 이월돼요.":"아직 마감할 지난 해 데이터가 없어요.";
+  resetY();
+}
+$("yGo").onclick=function(){
+  var y=+$("ySel").value;if(!y)return;
+  var inf=yearInfo(y);
+  if(!yArm){
+    yArm=true;clearTimeout(yT);yT=setTimeout(resetY,4000);
+    var b=$("yGo");b.classList.add("on");b.textContent="한 번 더 누르면 마감";
+    $("yMsg").textContent=y+"년 말 잔액 "+fmt(inf.bal)+"만이 첫 잔액이 되고, "+y+"년까지의 내역 "+inf.n+"건이 지워져요. (자동 백업됨)";
+    return;
+  }
+  resetY();
+  var fo=BK.folders.filter(function(f){return f.name==="연말 마감"})[0];
+  if(!fo){fo={id:BK.nid++,name:"연말 마감",snaps:[]};BK.folders.push(fo)}
+  fo.snaps.push({id:BK.nid++,ts:Date.now(),label:y+"년 마감 전",meta:"내역 "+S.items.length+"건 · 계좌 "+S.accounts.length+"개",data:JSON.stringify(S)});
+  saveBk();
+  S.items=S.items.filter(function(i){return +(i.date||"").slice(0,4)>y});
+  S.start=inf.bal;S.basis="";
+  save();render();renderAcc();renderBk();
+  $("yMsg").textContent=y+"년 마감 완료: 연말 잔액 "+fmt(inf.bal)+"만을 첫 잔액으로 이월하고 "+inf.n+"건을 정리했어요. (백업 보관함 '연말 마감' 폴더에 저장됨)";
+};
 function renderSum(){
   var ms=months(),M=null;
   if(S.basis)M=ms.filter(function(x){return x.key===S.basis})[0]||null;
